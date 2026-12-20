@@ -36,6 +36,16 @@ import {
   itemUnitPrice,
 } from "@/lib/shipping";
 import { Button } from "@/components/ui/button";
+import { CadastroRapido } from "@/components/store/cadastro-rapido";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { saveLocalCustomer, readLocalCustomer } from "@/lib/local-customer";
 const StoreContext = createContext(defaultSettings);
 
 export const Route = createFileRoute("/")({
@@ -742,6 +752,7 @@ function Carrinho({
   const [freteFallbackInfo, setFreteFallbackInfo] = useState<string | null>(null);
   const [freteErro, setFreteErro] = useState<string | null>(null);
   const [freteCarregando, setFreteCarregando] = useState(false);
+  const [cadastroAberto, setCadastroAberto] = useState(false);
 
   useEffect(() => {
     try {
@@ -781,7 +792,7 @@ function Carrinho({
   const qtdPromocional = totaisCarrinho.promotionQuantity;
   const economiaQuantidade = totaisCarrinho.bundleSavings;
 
-  const { user, profile } = useCustomer();
+  const { user, profile, reload } = useCustomer();
   const registrarCarrinho = useServerFn(recordAbandonedCart);
 
   const salvarCarrinho = useCallback(() => {
@@ -864,7 +875,13 @@ function Carrinho({
     navigate({ to: "/checkout" });
   };
 
+  const temClienteCadastro = () => Boolean(user || profile || readLocalCustomer());
+
   const calcularFrete = (cepInput = cep) => {
+    if (!temClienteCadastro()) {
+      setCadastroAberto(true);
+      return;
+    }
     void consultarFrete(cepInput);
   };
 
@@ -1019,6 +1036,14 @@ function Carrinho({
           )}
         </div>
       </aside>
+      <CadastroRapido
+        open={cadastroAberto}
+        onOpenChange={setCadastroAberto}
+        onConfirm={() => {
+          void reload();
+          calcularFrete(cep);
+        }}
+      />
     </div>
   );
 }

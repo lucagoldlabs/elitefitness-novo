@@ -72,8 +72,24 @@ const recordCartSchema = z.object({
   itens: z.array(abandonedItemSchema).min(1).max(100),
   total: z.number().nonnegative(),
   nome: z.string().trim().max(200).optional().default(""),
-  whatsapp: z.string().trim().max(30).optional().default(""),
-  vendedor_id: z.string().optional(),
+  whatsapp: z.string().trim().max(60).optional().default(""),
+  vendedor_id: z.string().max(100).optional(),
+});
+
+const localIdSchema = z
+  .string()
+  .trim()
+  .min(6)
+  .max(100)
+  .regex(/^local-[A-Za-z0-9_-]+$/);
+
+const recordGuestCartSchema = recordCartSchema.extend({
+  local_id: localIdSchema,
+});
+
+const markGuestCartsSchema = z.object({
+  local_id: localIdSchema,
+  vendedor_id: z.string().max(100).optional(),
 });
 
 // ─── storage helpers ────────────────────────────────────────────────────────
@@ -457,50 +473,100 @@ export const saveMyProfile = createServerFn({ method: "POST" })
     return profile;
   });
 
-// ─── abandoned cart (authenticated) ─────────────────────────────────────────
+// ─── abandoned cart ─────────────────────────────────────────────────────────
+
+async function saveAbandonedCart(params: {
+  userId: string;
+  nome?: string;
+  whatsapp?: string;
+  email?: string;
+  vendedorId?: string | undefined;
+  itens: AbandonedCart["itens"];
+  total: number;
+  checkDeleted?: boolean;
+}) {
+  const raw = await readStoreData();
+  if (params.checkDeleted && parseDeletedIds(raw["clientes_excluidos"]).includes(params.userId)) {
+    return { ok: true, skipped: "removed" };
+  }
+  const profiles = parseProfiles(raw["clientes"]);
+  const profile = profiles.find((item) => item.id === params.userId) ?? null;
+  const nome = (params.nome || profile?.nome || "").trim();
+  const whatsapp = (params.whatsapp || profile?.whatsapp || "").trim();
+  if (!nome || !whatsapp) return { ok: true, skipped: "missing-contact" };
+
+  const now = new Date().toISOString();
+  await mutateStoreData((current) => {
+    const carts = parseCarts(current["carrinhos_abandonados"]);
+    const openIndex = carts.findIndex(
+      (cart) => cart.user_id === params.userId && cart.status === "aberto",
+    );
+    const existing = openIndex >= 0 ? carts[openIndex] : null;
+    const cart: AbandonedCart = {
+      id: existing?.id ?? crypto.randomUUID(),
+      user_id: params.userId,
+      nome,
+      whatsapp,
+      email: params.email || existing?.email || profile?.email || "",
+      vendedor_id: params.vendedorId || existing?.vendedor_id || undefined,
+      itens: params.itens,
+      total: params.total,
+      status: "aberto",
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    };
+    const next =
+      openIndex >= 0
+        ? carts.map((item, index) => (index === openIndex ? cart : item))
+        : [cart, ...carts];
+    return { ...current, carrinhos_abandonados: next.slice(0, 500) };
+  });
+
+  return { ok: true };
+}
 
 export const recordAbandonedCart = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(recordCartSchema)
   .handler(async ({ context, data }) => {
     const email = await authEmail(context.supabase);
-    const raw = await readStoreData();
-    if (parseDeletedIds(raw["clientes_excluidos"]).includes(context.userId)) {
-      return { ok: true, skipped: "removed" };
-    }
-    const profiles = parseProfiles(raw["clientes"]);
-    const profile = profiles.find((item) => item.id === context.userId) ?? null;
-    const nome = data.nome || profile?.nome || "";
-    const whatsapp = data.whatsapp || profile?.whatsapp || "";
-    if (!nome || !whatsapp) return { ok: true, skipped: "missing-contact" };
+    return saveAbandonedCart({
+      userId: context.userId,
+      nome: data.nome,
+      whatsapp: data.whatsapp,
+      email,
+      vendedorId: data.vendedor_id,
+      itens: data.itens,
+      total: data.total,
+      checkDeleted: true,
+    });
+  });
 
+export const recordGuestAbandonedCart = createServerFn({ method: "POST" })
+  .inputValidator(recordGuestCartSchema)
+  .handler(async ({ data }) => {
+    return saveAbandonedCart({
+      userId: data.local_id,
+      nome: data.nome,
+      whatsapp: data.whatsapp,
+      vendedorId: data.vendedor_id,
+      itens: data.itens,
+      total: data.total,
+    });
+  });
+
+export const markGuestCartsConverted = createServerFn({ method: "POST" })
+  .inputValidator(markGuestCartsSchema)
+  .handler(async ({ data }) => {
     const now = new Date().toISOString();
     await mutateStoreData((current) => {
-      const carts = parseCarts(current["carrinhos_abandonados"]);
-      const openIndex = carts.findIndex(
-        (cart) => cart.user_id === context.userId && cart.status === "aberto",
-      );
-      const existing = openIndex >= 0 ? carts[openIndex] : null;
-      const cart: AbandonedCart = {
-        id: existing?.id ?? crypto.randomUUID(),
-        user_id: context.userId,
-        nome,
-        whatsapp,
-        email: email || existing?.email || "",
-        vendedor_id: data.vendedor_id || existing?.vendedor_id || undefined,
-        itens: data.itens,
-        total: data.total,
-        status: "aberto",
-        created_at: existing?.created_at ?? now,
-        updated_at: now,
-      };
-      const next =
-        openIndex >= 0
-          ? carts.map((item, index) => (index === openIndex ? cart : item))
-          : [cart, ...carts];
-      return { ...current, carrinhos_abandonados: next.slice(0, 500) };
+      const carts = parseCarts(current["carrinhos_abandonados"]).map((cart) => {
+        if (cart.user_id !== data.local_id || cart.status !== "aberto") return cart;
+        if (data.vendedor_id && (cart.vendedor_id || "") !== data.vendedor_id) return cart;
+        return { ...cart, status: "convertido" as const, updated_at: now };
+      });
+      return { ...current, carrinhos_abandonados: carts };
     });
-
     return { ok: true };
   });
 

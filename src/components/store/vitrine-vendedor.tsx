@@ -13,11 +13,11 @@ import {
 import hero from "@/assets/hero.jpg";
 import { type Produto } from "@/config/loja";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { catalogQuery } from "@/lib/store-query";
 import { whatsappLink } from "@/lib/whatsapp";
-import { recordAbandonedCart } from "@/lib/customers.functions";
 import { useCustomer } from "@/hooks/use-customer";
+import { useAbandonedCartRecorder } from "@/hooks/use-abandoned-cart";
+import type { AbandonedCartCustomer } from "@/hooks/use-abandoned-cart";
 import { Banners } from "@/components/store/banners";
 import { GoldLabsFreeShippingBar } from "@/components/store/free-shipping-banner";
 import { defaultSettings, type StoreSettings } from "@/lib/store-schema";
@@ -36,6 +36,8 @@ import {
   itemUnitPrice,
 } from "@/lib/shipping";
 import { Button } from "@/components/ui/button";
+import { CadastroRapido } from "@/components/store/cadastro-rapido";
+import { hasCustomerContact, readLocalCustomer } from "@/lib/local-customer";
 import { useRequiredVendorSite } from "@/lib/vendor-site-context";
 import { vendorCartKey, vendorFreteKey, vendorSuporteFechadoKey } from "@/lib/vendor-scope";
 
@@ -772,6 +774,7 @@ function Carrinho({
   const [freteFallbackInfo, setFreteFallbackInfo] = useState<string | null>(null);
   const [freteErro, setFreteErro] = useState<string | null>(null);
   const [freteCarregando, setFreteCarregando] = useState(false);
+  const [cadastroAberto, setCadastroAberto] = useState(false);
 
   useEffect(() => {
     try {
@@ -810,26 +813,29 @@ function Carrinho({
   const precoPromocional = totaisCarrinho.promoUnitPrice;
   const qtdPromocional = totaisCarrinho.promotionQuantity;
   const economiaQuantidade = totaisCarrinho.bundleSavings;
-  const { user, profile } = useCustomer();
-  const registrarCarrinho = useServerFn(recordAbandonedCart);
+  const { user, profile, reload } = useCustomer();
+  const registrarCarrinho = useAbandonedCartRecorder();
 
-  const salvarCarrinho = useCallback(() => {
-    if (!user || !profile || !itens.length) return;
-    void registrarCarrinho({
-      data: {
-        itens: itens.map(({ p, q }) => ({
-          id: p.id,
-          nome: p.nome,
-          quantidade: q,
-          preco: itemUnitPrice(p, itens, LOJA),
-        })),
-        total: totalGeral,
-        nome: profile.nome,
-        whatsapp: profile.whatsapp,
-        vendedor_id: vendedorId,
-      },
-    }).catch(() => undefined);
-  }, [user, profile, itens, totalGeral, registrarCarrinho, vendedorId]);
+  const salvarCarrinho = useCallback(
+    (customerOverride?: AbandonedCartCustomer) => {
+      const customer = customerOverride ?? { user, profile };
+      if (!customer.user || !customer.profile || !itens.length) return;
+      void registrarCarrinho(
+        {
+          itens: itens.map(({ p, q }) => ({
+            id: p.id,
+            nome: p.nome,
+            quantidade: q,
+            preco: itemUnitPrice(p, itens, LOJA),
+          })),
+          total: totalGeral,
+          vendedor_id: vendedorId,
+        },
+        customer,
+      ).catch(() => undefined);
+    },
+    [user, profile, itens, totalGeral, registrarCarrinho, vendedorId, LOJA],
+  );
 
   useEffect(() => {
     if (!user || !profile || !itens.length) return;
@@ -894,7 +900,14 @@ function Carrinho({
     navigate({ to: `${basePath}/checkout` });
   };
 
-  const calcularFrete = (cepInput = cep) => {
+  const temClienteCadastro = () =>
+    hasCustomerContact(profile) || hasCustomerContact(readLocalCustomer()?.profile);
+
+  const calcularFrete = (cepInput = cep, cadastrado = temClienteCadastro()) => {
+    if (!cadastrado) {
+      setCadastroAberto(true);
+      return;
+    }
     void consultarFrete(cepInput);
   };
   return (
@@ -974,7 +987,9 @@ function Carrinho({
                       setCep(fmt);
                     }}
                     onBlur={() => {
-                      if (cep.replace(/\D/g, "").length === 8) calcularFrete(cep);
+                      if (cep.replace(/\D/g, "").length === 8 && temClienteCadastro()) {
+                        void consultarFrete(cep);
+                      }
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") calcularFrete(cep);
@@ -1045,6 +1060,15 @@ function Carrinho({
           )}
         </div>
       </aside>
+      <CadastroRapido
+        open={cadastroAberto}
+        onOpenChange={setCadastroAberto}
+        onConfirm={(customer) => {
+          void reload();
+          salvarCarrinho(customer);
+          calcularFrete(cep, true);
+        }}
+      />
     </div>
   );
 }

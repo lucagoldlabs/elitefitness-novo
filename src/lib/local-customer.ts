@@ -13,6 +13,12 @@ export function isLocalCustomerId(id: string | null | undefined) {
   return Boolean(id?.startsWith(LOCAL_CUSTOMER_ID_PREFIX));
 }
 
+export function hasCustomerContact(
+  profile: { nome?: string | null; whatsapp?: string | null } | null | undefined,
+) {
+  return Boolean(profile?.nome?.trim() && profile?.whatsapp?.trim());
+}
+
 function notify() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(LOCAL_CUSTOMER_EVENT));

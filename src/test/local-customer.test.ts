@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   LOCAL_CUSTOMER_STORAGE_KEY,
   clearLocalCustomer,
+  hasCustomerContact,
   isLocalCustomerId,
   readLocalCustomer,
   saveLocalCustomer,
@@ -65,5 +66,11 @@ describe("Local customer registration", () => {
 
     clearLocalCustomer();
     expect(readLocalCustomer()).toBeNull();
+  });
+
+  it("detects whether a customer already has name and phone saved", () => {
+    expect(hasCustomerContact(null)).toBe(false);
+    expect(hasCustomerContact({ nome: "Ana", whatsapp: "" })).toBe(false);
+    expect(hasCustomerContact({ nome: "Ana", whatsapp: "1" })).toBe(true);
   });
 });

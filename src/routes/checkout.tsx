@@ -7,11 +7,13 @@ import { whatsappLink } from "@/lib/whatsapp";
 import { saveOrder } from "@/lib/orders.functions";
 import {
   isSyntheticCustomerEmail,
+  markGuestCartsConverted,
   markMyCartsConverted,
-  recordAbandonedCart,
   saveMyProfile,
 } from "@/lib/customers.functions";
+import { isLocalCustomerId } from "@/lib/local-customer";
 import { useCustomer } from "@/hooks/use-customer";
+import { useAbandonedCartRecorder } from "@/hooks/use-abandoned-cart";
 import { Button } from "@/components/ui/button";
 import {
   ShieldCheck,
@@ -114,8 +116,9 @@ export function CheckoutPage() {
   const freteKey = vendorFreteKey(siteSlug);
   const salvarPedido = useServerFn(saveOrder);
   const salvarPerfil = useServerFn(saveMyProfile);
-  const registrarCarrinho = useServerFn(recordAbandonedCart);
+  const registrarCarrinho = useAbandonedCartRecorder();
   const converterCarrinho = useServerFn(markMyCartsConverted);
+  const converterCarrinhoConvidado = useServerFn(markGuestCartsConverted);
   const { loading: authLoading, user, profile } = useCustomer();
   const { data } = useSuspenseQuery(catalogQuery);
   const STORE = data.settings;
@@ -283,8 +286,8 @@ export function CheckoutPage() {
     if (cartTimerRef.current) window.clearTimeout(cartTimerRef.current);
     cartTimerRef.current = window.setTimeout(() => {
       cartTimerRef.current = null;
-      void registrarCarrinho({
-        data: {
+      void registrarCarrinho(
+        {
           itens: itens.map(({ p, q }) => ({
             id: p.id,
             nome: p.nome,
@@ -292,11 +295,10 @@ export function CheckoutPage() {
             preco: itemUnitPrice(p, itens, LOJA),
           })),
           total: totalGeral,
-          nome: profile.nome,
-          whatsapp: profile.whatsapp,
           ...(vendedorId ? { vendedor_id: vendedorId } : {}),
         },
-      }).catch(() => undefined);
+        { user, profile },
+      ).catch(() => undefined);
     }, 900);
     return () => {
       if (cartTimerRef.current) window.clearTimeout(cartTimerRef.current);
@@ -589,9 +591,19 @@ export function CheckoutPage() {
       }
 
       try {
-        await converterCarrinho(
-          vendedorId ? ({ data: { vendedor_id: vendedorId } } as any) : (undefined as any),
-        );
+        const localCustomerId = user && isLocalCustomerId(user.id) ? user.id : null;
+        if (localCustomerId) {
+          await converterCarrinhoConvidado({
+            data: {
+              local_id: localCustomerId,
+              ...(vendedorId ? { vendedor_id: vendedorId } : {}),
+            },
+          });
+        } else {
+          await converterCarrinho(
+            vendedorId ? ({ data: { vendedor_id: vendedorId } } as any) : (undefined as any),
+          );
+        }
       } catch {
         // best-effort
       }

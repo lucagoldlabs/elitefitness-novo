@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1794210978374,
+      "tag": "0000_store_admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794371014118,
+      "tag": "0001_restrict_store_settings_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795663569490,
+      "tag": "0002_restrict_public_products_to_catalog",
+      "breakpoints": true
+    }
+  ]
+}
